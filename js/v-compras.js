@@ -3,7 +3,7 @@
 //   Una OC puede ir a una OT (una OT puede tener varias), a Stock o a Insumos del taller.
 window.Compras = (() => {
   const { st, cfg, esc, num, parseNum, nroOT, fecha, fechaHora, tiene, esAdmin, veTodas, errMsg, toast, modal, confirmar,
-          ICONOS, autocompletar, autocompletarRepuesto, ruta, ir, on, navegar } = App;
+          ICONOS, autocompletar, autocompletarRepuesto, limpiarCodigo, ruta, ir, on, navegar } = App;
 
   const ROLES = ['OFICINA', 'ADMINISTRADOR', 'DEPOSITO'];
   const ESTADOS = ['BORRADOR', 'PARA APROBAR', 'EMITIDA', 'RECIBIDA PARCIAL', 'RECIBIDA', 'ANULADA'];
@@ -501,7 +501,7 @@ window.Compras = (() => {
         <div class="tabla-caja"><table><thead><tr><th>#</th><th>Código</th><th>Descripción</th><th class="num">Cant.</th><th class="num">Precio unit. sin IVA</th><th>IVA</th><th class="num">Subtotal</th><th></th></tr></thead>
           <tbody id="e-lineas"></tbody></table></div>
         <div style="margin-top:12px"><button class="btn" data-accion="agregar-linea">+ Agregar renglón</button></div>
-        <div class="nota" style="margin-top:8px">Con código de la lista, al recibirlo entra al stock${s.destino === 'OT' ? ' y queda para entregar a la OT' : ''}. Sin código (tornería, servicios, insumos sueltos) solo queda registrado como recibido.</div>
+        <div class="nota" style="margin-top:8px">Con código, al recibirlo entra al stock${s.destino === 'OT' ? ' y queda para entregar a la OT' : ''} (si el código no está en la lista de repuestos, se da de alta al guardar). Sin código (tornería, servicios, insumos sueltos) solo queda registrado como recibido.</div>
         <div id="e-perc">${percOK ? '' : AVISO_PERC}</div>
         <div id="e-totales"></div>
       </section>
@@ -648,7 +648,7 @@ window.Compras = (() => {
           <td>${i + 1}</td>
           <td style="min-width:150px"><input data-c="codigo" value="${esc(l.codigo)}" placeholder="Opcional" aria-label="Código del renglón ${i + 1}"></td>
           <td style="min-width:240px"><input data-c="descripcion" value="${esc(l.descripcion)}" aria-label="Descripción del renglón ${i + 1}">
-            <div class="nota" data-nota>${esc([l.nota, l.ultimo].filter(Boolean).join(' · '))}</div></td>
+            <div class="nota" data-nota>${esc([l.nota, l.ultimo].filter(Boolean).join(' · '))}</div><div data-nuevo>${textoNuevo(l)}</div></td>
           <td><input data-c="cantidad" class="cant-input" inputmode="decimal" value="${esc(cantTexto(l.cantidad))}" aria-label="Cantidad del renglón ${i + 1}"></td>
           <td><input data-c="precio" inputmode="decimal" style="width:130px;text-align:right" value="${esc(precioTexto(l.precio_unitario))}" placeholder="0,00" aria-label="Precio unitario sin IVA del renglón ${i + 1}"></td>
           <td><select data-c="iva" style="width:auto" aria-label="IVA del renglón ${i + 1}">${IVAS.map(a => `<option value="${a}" ${Number(l.alicuota_iva) === a ? 'selected' : ''}>${textoIVA(a)}</option>`).join('')}</select></td>
@@ -657,7 +657,7 @@ window.Compras = (() => {
         : '<tr><td colspan="8" class="vacio">Todavía no hay renglones. Agregá uno o traé los pedidos de la OT.</td></tr>';
       tb.querySelectorAll('input[data-c=codigo]').forEach(inp => {
         const l = s.lineas[Number(inp.closest('tr').dataset.i)];
-        autocompletarRepuesto(inp, { alElegir: r => elegirRepuesto(l, r), alEscribir: val => { l.codigo = val.trim(); } });
+        autocompletarRepuesto(inp, { alElegir: r => elegirRepuesto(l, r), alEscribir: val => { l.codigo = val.trim(); if (l.nuevo) { l.nuevo = false; pintarNuevo(l); } } });
       });
       pintarTotales();
     }
@@ -687,8 +687,60 @@ window.Compras = (() => {
         pintarTotales();
       } catch (e) { /* sin historial de precios */ }
     }
+    // Código que no está en la lista de repuestos: se da de alta al guardar la OC (paso 29 de la base).
+    function textoNuevo(l) {
+      if (!l.nuevo) return '';
+      const falta = l.nuevo === 'NUEVO' && !String(l.descripcion || '').trim();
+      return `<span class="chip ambar" style="margin-top:4px">Repuesto nuevo</span>
+        <span class="nota" ${falta ? 'style="color:var(--rojo)"' : ''}>${l.nuevo === 'RECUPERA' ? 'Estaba eliminado: se recupera' : 'No está en la lista: se da de alta'} al guardar${falta ? '. Escribí la descripción' : ''}</span>`;
+    }
+    function pintarNuevo(l) { const tr = filaDe(l); if (tr) tr.querySelector('[data-nuevo]').innerHTML = textoNuevo(l); }
+    async function revisarCodigo(l) {
+      const limpio = limpiarCodigo(l.codigo);
+      if (!limpio) { if (l.nuevo) { l.nuevo = false; pintarNuevo(l); } return; }
+      let r;
+      try { r = (await Api.select('repuestos', { select: 'codigo,descripcion,eliminado', codigo_limpio: 'eq.' + limpio }))[0]; }
+      catch (e) { return; }
+      if (!s.lineas.includes(l) || limpiarCodigo(l.codigo) !== limpio) return;      // cambió mientras se buscaba
+      if (r && !r.eliminado) {
+        l.nuevo = false;
+        const tr = filaDe(l);
+        if (l.codigo !== r.codigo) { l.codigo = r.codigo; if (tr) tr.querySelector('[data-c=codigo]').value = r.codigo; }
+        if (!String(l.descripcion || '').trim()) { l.descripcion = r.descripcion; if (tr) tr.querySelector('[data-c=descripcion]').value = r.descripcion; }
+        if (!l.ultimo) completarPrecio(l);
+      } else {
+        l.nuevo = r ? 'RECUPERA' : 'NUEVO';
+        if (r && !String(l.descripcion || '').trim()) {          // eliminado: se recupera con su descripción
+          l.descripcion = r.descripcion;
+          const tr = filaDe(l); if (tr) tr.querySelector('[data-c=descripcion]').value = r.descripcion;
+        }
+      }
+      pintarNuevo(l);
+    }
+    tb.addEventListener('focusout', ev => {
+      const el = ev.target;
+      if (!el.matches || !el.matches('[data-c=codigo]')) return;
+      const l = s.lineas[Number(el.closest('tr').dataset.i)];
+      if (l) setTimeout(() => revisarCodigo(l), 200);     // después de elegir de la lista, si eligió
+    });
+    // Códigos de los renglones que no están en la lista (o están eliminados): [{codigo, descripcion}]
+    async function codigosNuevos(lineas) {
+      const porLimpio = new Map();
+      for (const l of lineas) {
+        const k = limpiarCodigo(l.codigo);
+        if (!k) continue;
+        const x = porLimpio.get(k) || { codigo: String(l.codigo).trim().toUpperCase(), descripcion: '' };
+        if (!x.descripcion && l.descripcion) x.descripcion = String(l.descripcion).trim().toUpperCase();
+        porLimpio.set(k, x);
+      }
+      if (!porLimpio.size) return [];
+      const lista = [...porLimpio.keys()].map(c => '"' + c.replace(/"/g, '') + '"').join(',');
+      const hay = await Api.select('repuestos', { select: 'codigo_limpio', codigo_limpio: 'in.(' + lista + ')', eliminado: 'is.false' });
+      const existen = new Set(hay.map(r => r.codigo_limpio));
+      return [...porLimpio.entries()].filter(([k]) => !existen.has(k)).map(([, x]) => x);
+    }
     function elegirRepuesto(l, r) {
-      l.codigo = r.codigo; l.descripcion = r.descripcion; l.ultimo = '';
+      l.codigo = r.codigo; l.descripcion = r.descripcion; l.ultimo = ''; l.nuevo = false; pintarNuevo(l);
       const tr = filaDe(l);
       if (tr) {
         tr.querySelector('[data-c=descripcion]').value = r.descripcion;
@@ -702,7 +754,7 @@ window.Compras = (() => {
       const l = tr && s.lineas[Number(tr.dataset.i)];
       if (!l) return;
       const c = el.dataset.c;
-      if (c === 'descripcion') l.descripcion = el.value;
+      if (c === 'descripcion') { l.descripcion = el.value; if (l.nuevo) pintarNuevo(l); }
       else if (c === 'cantidad') l.cantidad = parseNum(el.value);
       else if (c === 'precio') l.precio_unitario = el.value.trim() === '' ? null : parsePrecio(el.value);
       else if (c === 'iva') l.alicuota_iva = Number(el.value);
@@ -734,6 +786,7 @@ window.Compras = (() => {
       if (!s.lineas.length) err.push('Agregá al menos un renglón');
       s.lineas.forEach((l, i) => {
         if (!String(l.descripcion || '').trim() && !l.codigo) err.push(`Renglón ${i + 1}: escribí qué se compra`);
+        if (!String(l.descripcion || '').trim() && l.codigo && l.nuevo === 'NUEVO') err.push(`Renglón ${i + 1}: el código ${l.codigo} no está en la lista de repuestos, escribí la descripción para darlo de alta`);
         if (!(l.cantidad > 0)) err.push(`Renglón ${i + 1}: la cantidad tiene que ser mayor a cero`);
         if (l.precio_unitario != null && !(l.precio_unitario >= 0)) err.push(`Renglón ${i + 1}: el precio no es válido`);
       });
@@ -754,15 +807,25 @@ window.Compras = (() => {
       const x = armar();
       if (!x) return;
       botones().forEach(b => { b.disabled = true; });
+      // Si hay códigos que no están en la lista de repuestos, se confirma antes de darlos de alta.
+      let nuevos = [];
+      try { nuevos = await codigosNuevos(x.lineas); } catch (e) { nuevos = []; }
+      if (nuevos.length) {
+        const ok = await confirmar(`${nuevos.length === 1 ? 'Este código no está' : 'Estos códigos no están'} en la lista de repuestos y se ${nuevos.length === 1 ? 'da' : 'dan'} de alta al guardar la OC: ` +
+          nuevos.map(n => n.codigo + (n.descripcion ? ' · ' + n.descripcion : '')).join('; ') + '. Revisá que el código esté bien escrito. Arranca sin stock y entra cuando se reciba.',
+          { titulo: nuevos.length === 1 ? 'Repuesto nuevo' : nuevos.length + ' repuestos nuevos', textoOk: 'Dar de alta y guardar' });
+        if (!ok) { botones().forEach(b => { b.disabled = false; }); return; }
+      }
       let id = oc ? oc.id : null;
       try { id = await Api.rpc('guardar_oc', { p_id: id, p_datos: x.datos, p_lineas: x.lineas }); }
       catch (e) { botones().forEach(b => { b.disabled = false; }); return mostrarError(errMsg(e)); }
+      const altas = !nuevos.length ? '' : nuevos.length === 1 ? ` · repuesto ${nuevos[0].codigo} dado de alta` : ` · ${nuevos.length} repuestos dados de alta`;
       if (despues) {
         try {
           await Api.rpc(despues, { p_id: Number(id) });
-          toast(despues === 'aprobar_oc' ? 'Orden de compra aprobada: ya está EMITIDA' : 'Enviada a aprobar: le llegó un aviso al Administrador');
+          toast((despues === 'aprobar_oc' ? 'Orden de compra aprobada: ya está EMITIDA' : 'Enviada a aprobar: le llegó un aviso al Administrador') + altas);
         } catch (e) { toast('Se guardó el borrador, pero no se pudo ' + (despues === 'aprobar_oc' ? 'aprobar' : 'enviar') + ': ' + errMsg(e), 'error'); }
-      } else toast(oc ? 'Borrador guardado' : 'Orden de compra creada como borrador');
+      } else toast((oc ? 'Borrador guardado' : 'Orden de compra creada como borrador') + altas);
       ir('#/oc/' + id);
     }
     on(main, 'click', '[data-accion=guardar]', () => guardar(null));
