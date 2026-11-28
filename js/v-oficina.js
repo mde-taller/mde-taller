@@ -669,7 +669,8 @@
   }
 
   // ---------------- Importes de la OT (paso 28 de la base) ----------------
-  // Mano de obra = horas de tempario × valor hora del cliente. Repuestos: precio a mano, de lista
+  // Mano de obra = horas de tempario × valor hora del cliente; los servicios con precio fijo del tempario
+  // (paso 30) van cantidad × precio fijo (ya con el recargo del cliente). Repuestos: precio a mano, de lista
   // o último costo + recargo. Todo sin IVA; el IVA (21 %) va al pie. Se calcula en centavos.
   const IVA_OT = 21;
   const pesos = n => '$ ' + Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -682,7 +683,9 @@
   function calcularImportes(tareas, reps, imp) {
     const vh = imp && imp.valor_hora != null ? Number(imp.valor_hora) : null;
     const porId = new Map(((imp && imp.repuestos) || []).map(x => [x.id, x]));
-    const tareasImp = new Map(tareas.map(t => [t.id, vh == null ? null : Math.round(cent(t.horas_total) * cent(vh) / 100) / 100]));
+    const fijos = new Map(((imp && imp.tareas) || []).map(x => [x.id, Number(x.precio)]));
+    const tareasImp = new Map(tareas.map(t => [t.id, fijos.has(t.id) ? Math.round(cent(t.cantidad) * cent(fijos.get(t.id)) / 100) / 100
+      : vh == null ? null : Math.round(cent(t.horas_total) * cent(vh) / 100) / 100]));
     const repsImp = new Map(reps.map(r => {
       const p = porId.get(r.id) || {};
       const precio = p.precio == null ? null : Number(p.precio);
@@ -692,7 +695,7 @@
     const mo = suma([...tareasImp.values()]);
     const rep = suma([...repsImp.values()].map(x => x.subtotal));
     const sinPrecio = [...repsImp.values()].filter(x => x.precio == null).length;
-    return { vh, tareasImp, repsImp, mo, rep, sinPrecio };
+    return { vh, fijos, tareasImp, repsImp, mo, rep, sinPrecio };
   }
   // Totales de lo que se muestra (mano de obra y/o repuestos) + IVA 21 %.
   function totalesImportes(c, conMO, conRep) {
@@ -721,7 +724,8 @@
   };
   const precioTexto = n => n == null || isNaN(n) ? '' : Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const textoValorHora = (imp, ot) => imp.valor_hora == null ? '' : pesos(imp.valor_hora) +
-    (imp.valor_hora_fijado ? ' (fijado al facturar)' : Number(imp.recargo_cliente) ? ` (${pesos(imp.valor_hora_base)} + ${num(imp.recargo_cliente)} % ${ot.cliente ? ot.cliente.nombre : ''})` : '');
+    (imp.valor_hora_fijado ? ' (fijado al facturar)' : Number(imp.recargo_cliente)
+      ? ` (${pesos(imp.valor_hora_base)} + ${num(imp.recargo_cliente)} % ${imp.paga_60_dias ? 'por pago a 60 días' : ot.cliente ? ot.cliente.nombre : ''})` : '');
 
   ruta(/^#\/ot\/(\d+)$/, async (main, id) => {
     const { ot, tareas, reps } = await cargarOT(id);
@@ -810,7 +814,8 @@
                   ${editar && (t.butacas.length || esTareaButaca(t.descripcion)) && !['CERRADA', 'FACTURADA', 'PRUEBA'].includes(ot.estado) ? `<a href="#/butacas/${t.id}" class="nota">${t.butacas.length ? 'Cambiar butacas' : 'Marcar butacas en el plano'}</a>` : ''}</td>
                 ${editar ? `<td><div style="display:flex;flex-direction:column;align-items:flex-start"><button class="btn-texto" data-editar-tarea="${t.id}">Editar</button><button class="btn-texto" data-quitar-tarea="${t.id}">Quitar</button></div></td>` : ''}
                 <td class="num">${num(t.cantidad)}</td><td class="num">${num(t.horas)}</td><td class="num"><b>${num(t.horas_total)}</b></td>
-                ${verPrecios ? `<td class="num" style="white-space:nowrap">${imps.tareasImp.get(t.id) == null ? '—' : pesos(imps.tareasImp.get(t.id))}</td>` : ''}
+                ${verPrecios ? `<td class="num" style="white-space:nowrap">${imps.tareasImp.get(t.id) == null ? '—' : pesos(imps.tareasImp.get(t.id))}${imps.fijos.has(t.id)
+                  ? `<div class="nota">Precio fijo</div>${Number(t.cantidad) !== 1 ? `<div class="nota">${pesos(imps.fijos.get(t.id))} c/u</div>` : ''}` : ''}</td>` : ''}
                 <td>${chipEstadoTarea(t.estado)}</td>
                 <td>${asig.map(a => {
                   const corre = enCurso(t.id, a.mecanico_id);
@@ -829,7 +834,8 @@
             }).join('') : `<tr><td colspan="10" class="vacio">Sin trabajos.</td></tr>`}
             </tbody></table></div>
             <div style="margin-top:10px;font-weight:600">Total horas (tempario): ${num(totalHoras)} h${verPrecios && imps.vh != null
-              ? ` · Mano de obra: ${pesos(imps.mo)} <span class="nota" style="font-weight:400">sin IVA · valor hora ${esc(textoValorHora(imp, ot))}</span>` : ''}</div>
+              ? ` · Mano de obra: ${pesos(imps.mo)} <span class="nota" style="font-weight:400">sin IVA · valor hora ${esc(textoValorHora(imp, ot))}${imps.fijos.size
+                ? ` · ${imps.fijos.size === 1 ? '1 servicio va' : imps.fijos.size + ' servicios van'} por precio fijo` : ''}</span>` : ''}</div>
             ${verPrecios && imps.vh == null ? `<div class="nota">Falta el valor hora de mano de obra: lo fija el Administrador en Tempario.</div>` : ''}
             ${puede && imp && imp.error ? `<div class="error-box" style="margin-top:8px">No se pudieron cargar los precios: ${esc(imp.error)}</div>` : ''}
             ${puede && !imp && esAdmin() ? AVISO_PASO28 : ''}
@@ -1049,7 +1055,8 @@
       const v = await modal({ titulo: 'Editar tarea', textoOk: 'Guardar', campos: [
         { id: 'desc', label: 'Tarea', valor: t.descripcion, obligatorio: true },
         { id: 'cant', label: 'Cantidad (ej. 2 si es por lado)', valor: String(t.cantidad).replace('.', ','), inputmode: 'decimal', obligatorio: true },
-        { id: 'horas', label: 'Horas por unidad', valor: String(t.horas).replace('.', ','), inputmode: 'decimal', obligatorio: true }] });
+        { id: 'horas', label: 'Horas por unidad', valor: String(t.horas).replace('.', ','), inputmode: 'decimal', obligatorio: true,
+          ayuda: imps && imps.fijos.has(t.id) ? `Este servicio tiene precio fijo (${pesos(imps.fijos.get(t.id))} c/u): las horas no cambian el importe, solo el control del taller.` : '' }] });
       if (!v) return;
       const h = parseNum(v.horas), c = parseNum(v.cant);
       if (!(h >= 0)) return toast('Las horas no son válidas', 'error');

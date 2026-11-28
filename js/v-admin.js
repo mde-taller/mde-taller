@@ -3,22 +3,31 @@
   const { st, cfg, esc, num, parseNum, nroOT, fecha, hoyISO, errMsg, toast, modal, confirmar, TIPOS, ROLES, duracionTexto, ruta, on, navegar } = App;
 
   // ---------------- Tempario ----------------
-  let fTipo = '', fCat = '', fTexto = '', vistaTemp = 'lista';
+  let fTipo = '', fCat = '', fTexto = '', fSoloFijo = false, vistaTemp = 'lista';
   let loteT = [], loteTRevisado = false, defTipo = 'PESADA', defCat = '';
   const normTipo = t => {
     const x = String(t || '').trim().toUpperCase().replace('Ú', 'U');
     return x === 'MINIBUS' ? 'MINIBÚS' : (x === 'LIVIANA' || x === 'PESADA') ? x : '';
   };
-  const filaVacia = () => ({ tipo: '', categoria: '', tarea: '', horas: '' });
+  const filaVacia = () => ({ tipo: '', categoria: '', tarea: '', horas: '', precio: '' });
 
   // Valor hora y % de recargo de repuestos (paso 28 de la base). null si la base todavía no lo tiene.
+  // Paso 30: % de recargo para los clientes que pagan a 60 días y precio fijo de los servicios.
   async function preciosConfig() {
     try {
-      const [cfgs, cls] = await Promise.all([
-        Api.select('configuracion', { select: 'clave,valor', clave: 'in.(valor_hora_mano_obra,recargo_repuestos)' }),
-        Api.select('clientes', { select: 'nombre,recargo_mano_obra', recargo_mano_obra: 'gt.0', order: 'nombre' })]);
+      const cfgs = await Api.select('configuracion', { select: 'clave,valor', clave: 'in.(valor_hora_mano_obra,recargo_repuestos,recargo_60_dias)' });
       const v = k => { const f = cfgs.find(c => c.clave === k); return f && f.valor != null && String(f.valor).trim() !== '' ? Number(String(f.valor).replace(',', '.')) : null; };
-      return { vh: v('valor_hora_mano_obra'), rec: v('recargo_repuestos'), clientes: cls };
+      let paso30 = true, clientes, fijos = [];
+      try {
+        [clientes, fijos] = await Promise.all([
+          Api.select('clientes', { select: 'nombre', paga_60_dias: 'is.true', order: 'nombre' }),
+          Api.select('precios_tempario', { select: 'tempario_id,precio' })]);
+      } catch (e) {
+        paso30 = false;
+        clientes = await Api.select('clientes', { select: 'nombre,recargo_mano_obra', recargo_mano_obra: 'gt.0', order: 'nombre' });
+      }
+      return { vh: v('valor_hora_mano_obra'), rec: v('recargo_repuestos'), r60: v('recargo_60_dias'), paso30, clientes,
+               fijos: new Map(fijos.map(f => [f.tempario_id, Number(f.precio)])) };
     } catch (e) { return null; }
   }
   const dinero = n => n == null || isNaN(n) ? '' : Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -37,15 +46,24 @@
       preciosConfig()
     ]);
     if (!defCat && cats[0]) defCat = cats[0].nombre;
+    const conFijo = !!(pc && pc.paso30);
+    const fijoTexto = id => conFijo && pc.fijos.has(id) ? dinero(pc.fijos.get(id)) : '';
+    const conRecargo = (n, r) => n == null || r == null ? null : Math.round(n * (1 + r / 100) * 100) / 100;
+    const pctTexto = n => n == null ? '' : String(n).replace('.', ',');
     main.innerHTML = `
       <div class="encabezado"><div><h1>Tempario</h1><div class="sub">${temp.length} tareas · lo que se carga acá queda disponible al instante para las OT</div></div></div>
       <section class="tarjeta" style="margin-bottom:16px"><h2>Precios de la OT</h2>
         ${pc ? `<form id="f-precios" class="fila-campos" style="align-items:flex-end">
           <div class="campo"><label for="p-vh">Valor hora de mano de obra (sin IVA)</label><input id="p-vh" inputmode="decimal" value="${esc(dinero(pc.vh))}" placeholder="Ej.: 180.000"></div>
+          ${conFijo ? `<div class="campo"><label for="p-r60">% de recargo para clientes que pagan a 60 días</label><input id="p-r60" inputmode="decimal" value="${esc(pctTexto(pc.r60))}" placeholder="Ej.: 20"></div>` : ''}
           <div class="campo"><label for="p-rec">% de recargo sobre el último costo de compra</label><input id="p-rec" inputmode="decimal" value="${pc.rec == null ? '' : esc(String(pc.rec).replace('.', ','))}" placeholder="Ej.: 30"></div>
           <div class="campo" style="flex:0 0 auto"><button class="btn btn-primario" type="submit">Guardar</button></div></form>
-        <div class="nota">Mano de obra = horas de tempario × valor hora.
-          ${pc.clientes.length ? 'Clientes con recargo en la hora: ' + pc.clientes.map(c => `${esc(c.nombre)} +${num(c.recargo_mano_obra)} %${pc.vh != null ? ' ($ ' + esc(dinero(Math.round(pc.vh * (1 + Number(c.recargo_mano_obra) / 100) * 100) / 100)) + ')' : ''}`).join(' · ') + ' (se cambia en Clientes).' : 'Ningún cliente tiene recargo en la hora (se pone en Clientes).'}</div>
+        ${conFijo ? `<div class="nota">Mano de obra = horas de tempario × valor hora. Los servicios con <b>precio fijo</b> (columna de la tabla) se cobran cantidad × precio fijo, sin importar las horas.</div>
+        <div class="nota">${pc.clientes.length ? `Clientes que pagan a 60 días (+${esc(pctTexto(pc.r60 || 0))} % en el valor hora y en los precios fijos${pc.vh != null ? ': hora $ ' + esc(dinero(conRecargo(pc.vh, pc.r60 || 0))) : ''}): ${pc.clientes.map(c => esc(c.nombre)).join(' · ')}. Se marcan en Clientes.`
+          : 'Ningún cliente está marcado como "paga a 60 días" (se marca en Clientes).'}</div>`
+        : `<div class="nota">Mano de obra = horas de tempario × valor hora.
+          ${pc.clientes.length ? 'Clientes con recargo en la hora: ' + pc.clientes.map(c => `${esc(c.nombre)} +${num(c.recargo_mano_obra)} %${pc.vh != null ? ' ($ ' + esc(dinero(conRecargo(pc.vh, Number(c.recargo_mano_obra)))) + ')' : ''}`).join(' · ') + ' (se cambia en Clientes).' : 'Ningún cliente tiene recargo en la hora (se pone en Clientes).'}</div>
+        <div class="nota">Para poner precio fijo a un servicio y marcar los clientes que pagan a 60 días falta correr en Supabase el paso 30 de la base de datos (<b>base-de-datos/30_precio_fijo_60_dias.sql</b>).</div>`}
         <div class="nota">El precio de un repuesto en la OT sale de la lista de precios (Stock); si no tiene, del último costo de compra más este %. En cada OT se puede cambiar a mano.</div>`
         : '<div class="nota">Para cargar el valor hora y los precios falta correr en Supabase el paso 28 de la base de datos (<b>base-de-datos/28_precios_ot.sql</b>).</div>'}
       </section>
@@ -57,12 +75,16 @@
       ev.preventDefault();
       const vh = parseDinero(document.getElementById('p-vh').value);
       const rec = parseDinero(document.getElementById('p-rec').value);
+      const r60 = conFijo ? parseDinero(document.getElementById('p-r60').value) : null;
       if (vh !== null && !(vh > 0)) return toast('El valor hora tiene que ser un número mayor a cero', 'error');
       if (rec !== null && !(rec >= 0 && rec <= 1000)) return toast('El % de recargo no es válido', 'error');
+      if (r60 !== null && !(r60 >= 0 && r60 <= 500)) return toast('El % de recargo a 60 días tiene que ser un número entre 0 y 500', 'error');
+      const texto = n => n === null ? null : String(Math.round(n * 100) / 100);
       try {
         await Promise.all([
-          Api.update('configuracion', { clave: 'eq.valor_hora_mano_obra' }, { valor: vh === null ? null : String(Math.round(vh * 100) / 100) }),
-          Api.update('configuracion', { clave: 'eq.recargo_repuestos' }, { valor: rec === null ? null : String(Math.round(rec * 100) / 100) })]);
+          Api.update('configuracion', { clave: 'eq.valor_hora_mano_obra' }, { valor: texto(vh) }),
+          Api.update('configuracion', { clave: 'eq.recargo_repuestos' }, { valor: texto(rec) })]
+          .concat(conFijo ? [Api.update('configuracion', { clave: 'eq.recargo_60_dias' }, { valor: texto(r60) })] : []));
         toast('Precios guardados'); navegar();
       } catch (e) { toast(errMsg(e), 'error'); }
     });
@@ -75,21 +97,40 @@
           <div class="campo"><label for="t-cat">Categoría</label><select id="t-cat"><option value="">Todas</option>${cats.map(c => `<option value="${c.id}" ${String(c.id) === fCat ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('')}</select></div>
           <div class="campo"><label for="t-texto">Buscar</label><input id="t-texto" type="search" value="${esc(fTexto)}" placeholder="Nombre de la tarea"></div>
         </div>
-        <div class="tabla-caja"><table><thead><tr><th>Tipo</th><th>Categoría</th><th>Tarea</th><th class="num">Horas</th><th>Activa</th><th></th></tr></thead><tbody id="t-body"></tbody></table></div>
-        <div class="nota" style="margin-top:6px">Una tarea inactiva no aparece al armar OT nuevas, pero queda en las OT anteriores.</div>`;
+        ${conFijo ? `<label class="check" style="margin:0 0 10px"><input type="checkbox" id="t-solofijo" ${fSoloFijo ? 'checked' : ''}> Ver solo los servicios con precio fijo (${pc.fijos.size})</label>` : ''}
+        <div class="tabla-caja"><table><thead><tr><th>Tipo</th><th>Categoría</th><th>Tarea</th><th class="num">Horas</th>${conFijo ? '<th class="num">Precio fijo (sin IVA)</th>' : ''}<th>Activa</th><th></th></tr></thead><tbody id="t-body"></tbody></table></div>
+        <div class="nota" style="margin-top:6px">Una tarea inactiva no aparece al armar OT nuevas, pero queda en las OT anteriores.</div>
+        ${conFijo ? '<div class="nota">Precio fijo: vacío = se cobra por horas × valor hora. Con precio, la OT cobra cantidad × precio fijo (más el recargo si el cliente paga a 60 días). Las horas igual cuentan para el control del taller.</div>' : ''}`;
       const pintar = () => {
         const q = fTexto.trim().toUpperCase();
-        const lista = temp.filter(t => (!fTipo || t.tipo === fTipo) && (!fCat || String(t.categoria_id) === fCat) && (!q || t.tarea.toUpperCase().includes(q)));
+        const lista = temp.filter(t => (!fTipo || t.tipo === fTipo) && (!fCat || String(t.categoria_id) === fCat) && (!q || t.tarea.toUpperCase().includes(q))
+          && (!conFijo || !fSoloFijo || pc.fijos.has(t.id)));
         document.getElementById('t-body').innerHTML = lista.map(t => `<tr${t.activo ? '' : ' style="opacity:.55"'}><td>${esc(t.tipo)}</td>
           <td>${esc(t.categoria ? t.categoria.nombre : '')}</td><td>${esc(t.tarea)}</td>
           <td class="num"><input data-horas="${t.id}" value="${String(t.horas).replace('.', ',')}" inputmode="decimal" style="max-width:90px;text-align:right" aria-label="Horas de ${esc(t.tarea)}"></td>
+          ${conFijo ? `<td class="num"><input data-precio="${t.id}" value="${esc(fijoTexto(t.id))}" inputmode="decimal" placeholder="Por horas" style="max-width:130px;text-align:right" aria-label="Precio fijo de ${esc(t.tarea)}"></td>` : ''}
           <td><label class="check"><input type="checkbox" data-activo="${t.id}" ${t.activo ? 'checked' : ''}> <span class="oculto">Activa</span></label></td>
-          <td><button class="btn-texto" data-editar="${t.id}">Editar</button></td></tr>`).join('') || '<tr><td colspan="6" class="vacio">Sin resultados.</td></tr>';
+          <td><button class="btn-texto" data-editar="${t.id}">Editar</button></td></tr>`).join('') || `<tr><td colspan="${conFijo ? 7 : 6}" class="vacio">Sin resultados.</td></tr>`;
       };
       pintar();
       document.getElementById('t-tipo').addEventListener('change', ev => { fTipo = ev.target.value; pintar(); });
       document.getElementById('t-cat').addEventListener('change', ev => { fCat = ev.target.value; pintar(); });
       document.getElementById('t-texto').addEventListener('input', ev => { fTexto = ev.target.value; pintar(); });
+      if (conFijo) document.getElementById('t-solofijo').addEventListener('change', ev => { fSoloFijo = ev.target.checked; pintar(); });
+      // Precio fijo: se guarda al salir del casillero. Vacío = vuelve a cobrarse por horas.
+      const guardarFijo = async (t, precio) => {
+        await Api.rpc('fijar_precio_tempario', { p_tempario_id: t.id, p_precio: precio === null ? null : Math.round(precio * 100) / 100 });
+        if (precio === null) pc.fijos.delete(t.id); else pc.fijos.set(t.id, Math.round(precio * 100) / 100);
+      };
+      on(cont, 'change', '[data-precio]', async (ev, inp) => {
+        const t = temp.find(x => String(x.id) === inp.dataset.precio);
+        const p = parseDinero(inp.value);
+        if (p !== null && !(p > 0)) { toast('El precio fijo tiene que ser un número mayor a cero (o vacío para cobrar por horas)', 'error'); inp.value = fijoTexto(t.id); return; }
+        try {
+          await guardarFijo(t, p); inp.value = fijoTexto(t.id);
+          toast(p === null ? 'Se cobra por horas: ' + t.tarea : `Precio fijo $ ${dinero(p)}: ${t.tarea}`);
+        } catch (e) { toast(errMsg(e), 'error'); inp.value = fijoTexto(t.id); }
+      });
       on(cont, 'change', '[data-horas]', async (ev, inp) => {
         const h = parseNum(inp.value), t = temp.find(x => String(x.id) === inp.dataset.horas);
         if (!(h > 0)) { toast('Las horas tienen que ser mayores a cero', 'error'); inp.value = String(t.horas).replace('.', ','); return; }
@@ -107,12 +148,20 @@
           { id: 'tipo', label: 'Tipo', tipo: 'select', opciones: TIPOS, valor: t.tipo },
           { id: 'cat', label: 'Categoría', tipo: 'select', opciones: cats.map(c => [c.id, c.nombre]), valor: t.categoria_id },
           { id: 'tarea', label: 'Tarea', valor: t.tarea, obligatorio: true },
-          { id: 'horas', label: 'Horas', valor: String(t.horas).replace('.', ','), inputmode: 'decimal', obligatorio: true }] });
+          { id: 'horas', label: 'Horas', valor: String(t.horas).replace('.', ','), inputmode: 'decimal', obligatorio: true }]
+          .concat(conFijo ? [{ id: 'precio', label: 'Precio fijo (sin IVA)', valor: fijoTexto(t.id), inputmode: 'decimal',
+            ayuda: 'Vacío = se cobra por horas × valor hora. Con precio, la OT cobra cantidad × este precio.' }] : []) });
         if (!v) return;
         const h = parseNum(v.horas);
         if (!(h > 0)) return toast('Las horas tienen que ser mayores a cero', 'error');
-        try { await Api.update('tempario', { id: 'eq.' + t.id }, { tipo: v.tipo, categoria_id: Number(v.cat), tarea: v.tarea.trim(), horas: h }); toast('Tarea guardada'); navegar(); }
-        catch (e) { toast(errMsg(e), 'error'); }
+        const p = conFijo ? parseDinero(v.precio) : null;
+        if (conFijo && p !== null && !(p > 0)) return toast('El precio fijo tiene que ser un número mayor a cero (o vacío para cobrar por horas)', 'error');
+        try {
+          await Api.update('tempario', { id: 'eq.' + t.id }, { tipo: v.tipo, categoria_id: Number(v.cat), tarea: v.tarea.trim(), horas: h });
+          const antes = conFijo && pc.fijos.has(t.id) ? pc.fijos.get(t.id) : null;
+          if (conFijo && (p === null ? antes !== null : antes !== Math.round(p * 100) / 100)) await guardarFijo(t, p);
+          toast('Tarea guardada'); navegar();
+        } catch (e) { toast(errMsg(e), 'error'); }
       });
       return;
     }
@@ -125,18 +174,19 @@
       const ok = loteTRevisado && loteT.every(f => f.estado === 'ok');
       cont.innerHTML = `
         <section class="tarjeta"><h2>Agregar servicios al tempario</h2>
-          <p class="nota">Completá la tabla o pegá filas desde Excel con las columnas: tipo, categoría, tarea, horas. Si pegás solo tarea y horas, se usan el tipo y la categoría de abajo.</p>
+          <p class="nota">Completá la tabla o pegá filas desde Excel con las columnas: tipo, categoría, tarea, horas${conFijo ? ' y, si tiene, precio fijo' : ''}. Si pegás solo tarea y horas, se usan el tipo y la categoría de abajo.</p>
           <div class="fila-campos">
             <div class="campo"><label for="d-tipo">Tipo por defecto</label><select id="d-tipo">${TIPOS.map(t => `<option ${t === defTipo ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
             <div class="campo"><label for="d-cat">Categoría por defecto</label><input id="d-cat" list="dl-cats" value="${esc(defCat)}" autocomplete="off"></div>
           </div>
           <datalist id="dl-cats">${catNombres.map(c => `<option value="${esc(c)}"></option>`).join('')}</datalist>
-          <div class="tabla-caja"><table><thead><tr><th>#</th><th>Tipo</th><th>Categoría</th><th>Tarea</th><th class="num">Horas</th><th>Revisión</th><th></th></tr></thead><tbody>
+          <div class="tabla-caja"><table><thead><tr><th>#</th><th>Tipo</th><th>Categoría</th><th>Tarea</th><th class="num">Horas</th>${conFijo ? '<th class="num">Precio fijo (opcional)</th>' : ''}<th>Revisión</th><th></th></tr></thead><tbody>
             ${loteT.map((f, i) => `<tr class="${f.estado === 'ok' ? 'bien' : f.estado ? 'mal' : ''}"><td>${i + 1}</td>
               <td><select data-f="${i}" data-k="tipo" aria-label="Tipo fila ${i + 1}"><option value="">(por defecto)</option>${TIPOS.map(t => `<option ${t === f.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
               <td><input data-f="${i}" data-k="categoria" list="dl-cats" value="${esc(f.categoria)}" placeholder="(por defecto)" autocomplete="off" aria-label="Categoría fila ${i + 1}"></td>
               <td><input data-f="${i}" data-k="tarea" value="${esc(f.tarea)}" autocomplete="off" style="min-width:220px" aria-label="Tarea fila ${i + 1}"></td>
               <td><input data-f="${i}" data-k="horas" value="${esc(f.horas)}" inputmode="decimal" style="max-width:80px;text-align:right" autocomplete="off" aria-label="Horas fila ${i + 1}"></td>
+              ${conFijo ? `<td><input data-f="${i}" data-k="precio" value="${esc(f.precio || '')}" inputmode="decimal" placeholder="Por horas" style="max-width:120px;text-align:right" autocomplete="off" aria-label="Precio fijo fila ${i + 1}"></td>` : ''}
               <td>${f.estado === 'ok' ? '<span class="chip verde">OK</span>' : f.estado ? `<span style="color:var(--rojo);font-weight:600">${esc(f.estado)}</span>` : ''}</td>
               <td><button class="btn-texto" data-quitar="${i}">Quitar</button></td></tr>`).join('')}
           </tbody></table></div>
@@ -163,8 +213,8 @@
       const filas = String(document.getElementById('t-pegar').value || '').split(/\r?\n/).map(l => l.split(/\t|;/).map(x => x.trim())).filter(c => c.some(Boolean));
       const nuevas = [];
       for (const c of filas) {
-        if (c.length >= 4 && !isNaN(parseNum(c[3]))) nuevas.push({ tipo: normTipo(c[0]), categoria: c[1], tarea: c[2], horas: c[3] });
-        else if (c.length >= 2 && !isNaN(parseNum(c[c.length - 1]))) nuevas.push({ tipo: '', categoria: '', tarea: c[0], horas: c[c.length - 1] });
+        if (c.length >= 4 && !isNaN(parseNum(c[3]))) nuevas.push({ tipo: normTipo(c[0]), categoria: c[1], tarea: c[2], horas: c[3], precio: conFijo && c.length >= 5 ? c[4] : '' });
+        else if (c.length >= 2 && !isNaN(parseNum(c[c.length - 1]))) nuevas.push({ tipo: '', categoria: '', tarea: c[0], horas: c[c.length - 1], precio: '' });
       }
       if (!nuevas.length) return toast('No se encontraron filas válidas para pegar', 'error');
       loteT = loteT.filter(f => f.tarea || f.horas).concat(nuevas);
@@ -179,11 +229,13 @@
         const cat = String(f.categoria || defCat || '').trim().toUpperCase();
         const tarea = String(f.tarea || '').trim();
         const h = parseNum(f.horas);
+        const p = conFijo ? parseDinero(f.precio) : null;
         const clave = `${tipo}|${cat}|${tarea.toUpperCase()}`;
-        f.tipoFinal = tipo; f.catFinal = cat; f.tareaFinal = tarea; f.horasFinal = h;
+        f.tipoFinal = tipo; f.catFinal = cat; f.tareaFinal = tarea; f.horasFinal = h; f.precioFinal = p;
         if (!tarea) f.estado = 'Falta la tarea';
         else if (!cat) f.estado = 'Falta la categoría';
         else if (!(h > 0)) f.estado = 'Horas inválidas';
+        else if (p !== null && !(p > 0)) f.estado = 'Precio fijo inválido';
         else if (existentes.has(clave)) f.estado = 'Ya existe en el tempario';
         else if (vistos.has(clave)) f.estado = 'Repetida en la tabla';
         else f.estado = 'ok';
@@ -200,9 +252,17 @@
           const nuevas = await Api.insert('categorias_tempario', faltan.map(n => ({ nombre: n })));
           for (const c of nuevas) porNombre.set(c.nombre.toUpperCase(), c.id);
         }
-        await Api.insert('tempario', loteT.map(f => ({ tipo: f.tipoFinal, categoria_id: porNombre.get(f.catFinal), tarea: f.tareaFinal,
-                                                        horas: f.horasFinal, creado_por: st.usuarioId })));
-        toast(`${loteT.length} servicios agregados al tempario`);
+        const creadas = await Api.insert('tempario', loteT.map(f => ({ tipo: f.tipoFinal, categoria_id: porNombre.get(f.catFinal), tarea: f.tareaFinal,
+                                                                        horas: f.horasFinal, creado_por: st.usuarioId })));
+        // Precios fijos de las filas que lo tienen.
+        const conPrecio = loteT.filter(f => f.precioFinal != null);
+        let sinPrecio = 0;
+        for (const f of conPrecio) {
+          const t = creadas.find(x => x.tipo === f.tipoFinal && x.categoria_id === porNombre.get(f.catFinal) && x.tarea.trim().toUpperCase() === f.tareaFinal.toUpperCase());
+          try { if (!t) throw new Error(); await Api.rpc('fijar_precio_tempario', { p_tempario_id: t.id, p_precio: Math.round(f.precioFinal * 100) / 100 }); }
+          catch (e) { sinPrecio++; }
+        }
+        toast(`${loteT.length} servicios agregados al tempario` + (sinPrecio ? ` (${sinPrecio} sin el precio fijo: ponéselo en la lista)` : ''), sinPrecio ? 'error' : undefined);
         loteT = [filaVacia()]; loteTRevisado = false; vistaTemp = 'lista'; navegar();
       } catch (e) { toast(errMsg(e), 'error'); b.disabled = false; }
     });
