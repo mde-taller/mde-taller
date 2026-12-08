@@ -73,6 +73,7 @@ window.App = (() => {
     if (/row-level security|permission denied/i.test(m)) return 'No tenés permiso para hacer esto.';
     if (/oc_ot_segun_destino/i.test(m)) return 'La OT tiene órdenes de compra: anulalas antes de eliminar la OT.';
     if (/ordenes_compra_proveedor_id_fkey/i.test(m)) return 'El proveedor tiene órdenes de compra: desactivalo en lugar de eliminarlo.';
+    if (/movimientos_cuenta_corriente_cliente_id_fkey/i.test(m)) return 'El cliente tiene movimientos en cuenta corriente: no se puede eliminar.';
     if (/duplicate key/i.test(m)) {
       if (/proveedores_nombre/i.test(m)) return 'Ya existe un proveedor con ese nombre.';
       if (/proveedores_cuit/i.test(m)) return 'Ya existe un proveedor con ese CUIT.';
@@ -457,6 +458,10 @@ window.App = (() => {
       items.push(['grupo', 'Compras']);
       items.push(['#/compras', 'Órdenes de compra']);
       items.push(['#/proveedores', 'Proveedores']);
+      if (esOficina()) {
+        items.push(['grupo', 'Cobranzas']);
+        items.push(['#/cuentas', 'Cuentas corrientes']);
+      }
     }
     if (esAdmin()) {
       items.push(['grupo', 'Administración']);
@@ -509,7 +514,7 @@ window.App = (() => {
     const base = '#/' + (hash.split('/')[1] || '');
     const alias = { '#/tarea': '#/tareas', '#/escanear': '#/tareas', '#/pausar': '#/tareas', '#/solicitar': '#/tareas',
                     '#/ot': '#/ots', '#/imprimir': '#/ots', '#/solicitud-ot': '#/solicitudes', '#/ingreso': '#/stock',
-                    '#/oc': '#/compras', '#/oc-nueva': '#/compras' };
+                    '#/oc': '#/compras', '#/oc-nueva': '#/compras', '#/cuenta': '#/cuentas', '#/cuenta-resumen': '#/cuentas' };
     document.querySelectorAll('.lateral a, .inferior a').forEach(a => {
       a.classList.toggle('activo', a.getAttribute('href') === (alias[base] || base));
     });

@@ -615,7 +615,8 @@
     'ASIGNACIÓN': ['Asignada', '', 'trabajo'], 'TAREA TERMINADA': ['Terminó', 'verde', 'trabajo'], 'TAREA SOLICITADA': ['Solicitó tarea', '', 'trabajo'],
     'PIDIÓ TAREA': ['Pidió tarea', '', 'trabajo'], 'REPUESTO CARGADO': ['Repuesto', 'ambar', 'repuestos'],
     'PAUSA TAREA': ['Pausó tarea', 'rojo', 'pausas'], 'PEDIDO MODIFICADO': ['Pedido modificado', 'ambar', 'repuestos'], 'PEDIDO ENTREGADO': ['Entregó parte', 'ambar', 'repuestos'], 'TAREA DESDE OFICINA': ['Oficina', 'azul', 'trabajo'],
-    'REPUESTO ENTREGADO': ['Entregado', 'ambar', 'repuestos'], 'PEDIDO DE REPUESTO': ['Pedido a Depósito', 'ambar', 'repuestos'] };
+    'REPUESTO ENTREGADO': ['Entregado', 'ambar', 'repuestos'], 'PEDIDO DE REPUESTO': ['Pedido a Depósito', 'ambar', 'repuestos'],
+    'CUENTA CORRIENTE': ['Cuenta corriente', 'facturada', 'estados'] };
   const FILTROS_REG = [['todo', 'Todo'], ['pausas', 'Pausas'], ['estados', 'Estados'], ['trabajo', 'Mecánicos'], ['repuestos', 'Repuestos']];
   let filtroReg = 'todo';
   const fh = d => new Date(d).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -731,7 +732,7 @@
     const { ot, tareas, reps } = await cargarOT(id);
     if (!ot) { main.innerHTML = '<div class="tarjeta">No se encontró la OT.</div>'; return; }
     const puede = esOficina();
-    const [mecs, sols, reales, pedidos, pedTareas, registro, cronos, compras, imp] = await Promise.all([
+    const [mecs, sols, reales, pedidos, pedTareas, registro, cronos, compras, imp, cargoCC] = await Promise.all([
       puede ? mecanicos() : Promise.resolve([]),
       puede ? Api.select('solicitudes', { select: selSolicitud, ot_id: 'eq.' + id, estado: 'eq.PENDIENTE', order: 'creado_en' }) : Promise.resolve([]),
       esAdmin() ? Api.select('horas_reales', { select: 'tarea_id,mecanico,horas_reales,en_curso', ot_id: 'eq.' + id }) : Promise.resolve([]),
@@ -742,7 +743,9 @@
       // Órdenes de compra de la OT (si la base todavía no tiene compras, la sección no aparece).
       window.Compras ? Compras.datosOT(id).catch(() => null) : Promise.resolve(null),
       // Precios (solo Oficina y Administrador).
-      puede ? cargarImportes(id) : Promise.resolve(null)
+      puede ? cargarImportes(id) : Promise.resolve(null),
+      // Cargo en cuenta corriente (paso 31 de la base; undefined si todavía no se corrió).
+      puede && window.Cuentas ? Cuentas.cargoDeOT(id) : Promise.resolve(undefined)
     ]);
     const verPrecios = !!(imp && !imp.error);
     const imps = verPrecios ? calcularImportes(tareas, reps, imp) : null;
@@ -901,6 +904,7 @@
               ${puede && esAdmin() ? '' : `<div class="dato"><div class="et">Ingreso</div><div class="va">${fecha(ot.fecha_ingreso)}${ot.hora_ingreso ? ' ' + esc(ot.hora_ingreso.slice(0, 5)) : ''}</div></div>`}
               <div class="dato"><div class="et">Iniciación</div><div class="va">${ot.fecha_inicio ? fecha(ot.fecha_inicio) + (ot.hora_inicio ? ' ' + esc(ot.hora_inicio.slice(0, 5)) : '') : '<span class="nota">Todavía no arrancó</span>'}</div></div>
               ${ot.solicitante ? `<div class="dato"><div class="et">Pedida por</div><div class="va">${esc(ot.solicitante.nombre)}</div></div>` : ''}
+              ${puede && window.Cuentas ? Cuentas.datoPagoOT(ot, cargoCC) : ''}
             </div>
             <form id="f-datos">
               ${puede && esAdmin() ? `<div class="fila-campos">
@@ -983,6 +987,20 @@
     });
     document.getElementById('o-estado').addEventListener('change', async ev => {
       const nuevo = ev.target.value;
+      const facturada = e => ['FACTURADA', 'CERRADA'].includes(e);
+      // Facturar: se elige contado o cuenta corriente (si es cuenta corriente, se genera el cargo).
+      if (nuevo === 'FACTURADA' && !facturada(ot.estado) && window.Cuentas) {
+        const r = await Cuentas.facturarOT(ot);
+        if (r === null) { ev.target.value = ot.estado; return; }
+        if (r !== 'sin-paso31') { recargar(); return; }
+      }
+      // Volver a un estado anterior a facturada anula el cargo en cuenta corriente.
+      if (facturada(ot.estado) && !facturada(nuevo) && cargoCC) {
+        const ok = await confirmar(`${nroOT(ot.numero)} tiene un cargo en cuenta corriente de ${Cuentas.pesos(cargoCC.monto_debe)}. ` +
+          `Si la pasás a ${nuevo}, ese cargo se anula y lo que se haya pagado queda a favor del cliente. Cuando la vuelvas a facturar se carga de nuevo.`,
+          { titulo: 'Se anula el cargo en cuenta corriente', textoOk: 'Cambiar estado', peligro: true });
+        if (!ok) { ev.target.value = ot.estado; return; }
+      }
       try {
         // La fecha y hora de finalización las pone la base al pasar a FINALIZADA.
         await Api.update('ordenes_trabajo', { id: 'eq.' + id }, { estado: nuevo });

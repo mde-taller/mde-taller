@@ -105,10 +105,13 @@
     for (const u of todas) cantidad[u.cliente_id] = (cantidad[u.cliente_id] || 0) + 1;
     if ((!clienteSel || !clientes.some(x => x.id === clienteSel)) && clientes[0]) clienteSel = clientes[0].id;
     const c = clientes.find(x => x.id === clienteSel);
-    const [unidades, otsCliente] = c ? await Promise.all([
+    const [unidades, otsCliente, ccCli] = c ? await Promise.all([
       Api.select('unidades', { select: 'id,dominio,interno,chasis,tipo,marca_id,modelo_id,marca:marcas(nombre),modelo:modelos(nombre)',
                                cliente_id: 'eq.' + c.id, order: 'dominio' }),
-      Api.select('ordenes_trabajo', { select: 'id,unidad_id', cliente_id: 'eq.' + c.id })]) : [[], []];
+      Api.select('ordenes_trabajo', { select: 'id,unidad_id', cliente_id: 'eq.' + c.id }),
+      // Condiciones de cuenta corriente (paso 31 de la base; si no está, no se muestran).
+      Api.select('clientes', { select: 'limite_credito,dias_plazo_pago,cuenta_corriente_habilitada', id: 'eq.' + c.id }).then(r => r[0] || null).catch(() => null)])
+      : [[], [], null];
     const otsPorUnidad = {};
     for (const o of otsCliente) otsPorUnidad[o.unidad_id] = (otsPorUnidad[o.unidad_id] || 0) + 1;
     const puedeBorrar = esAdmin();
@@ -126,7 +129,8 @@
         <div class="principal">${c ? `
           <section class="tarjeta">
             <div class="encabezado" style="margin-bottom:8px"><h2>${esc(c.nombre)}</h2>
-              <div class="acciones"><button class="btn btn-chico" data-accion="editar-cliente">Editar</button>
+              <div class="acciones">${ccCli ? `<a class="btn btn-chico" href="#/cuenta/${c.id}">Cuenta corriente</a>` : ''}
+                <button class="btn btn-chico" data-accion="editar-cliente">Editar</button>
                 ${puedeBorrar ? '<button class="btn btn-chico btn-peligro" data-accion="borrar-cliente">Eliminar</button>' : ''}</div></div>
             <div class="datos">
               <div class="dato"><div class="et">CUIT</div><div class="va">${esc(c.cuit || '—')}</div></div>
@@ -135,6 +139,7 @@
               <div class="dato"><div class="et">Contacto</div><div class="va">${esc(c.contacto || '—')}</div></div>
               <div class="dato"><div class="et">Dirección</div><div class="va">${esc(c.direccion || '—')}</div></div>
               ${con60 ? `<div class="dato"><div class="et">Forma de pago</div><div class="va">${c.paga_60_dias ? `A 60 días (+${esc(textoPct(r60))} % en la mano de obra)` : 'Normal'}</div></div>` : ''}
+              ${ccCli ? `<div class="dato"><div class="et">Cuenta corriente</div><div class="va">${ccCli.cuenta_corriente_habilitada ? '' : '<span class="chip rojo">Bloqueada</span> '}${ccCli.limite_credito == null ? 'Sin límite' : 'Límite ' + esc(Cuentas.pesos(ccCli.limite_credito))} · plazo ${esc(ccCli.dias_plazo_pago)} días</div></div>` : ''}
               ${modo === 'p28' && esAdmin() ? `<div class="dato"><div class="et">Recargo en la hora de mano de obra</div><div class="va">${Number(c.recargo_mano_obra) ? '+' + esc(String(Number(c.recargo_mano_obra)).replace('.', ',')) + ' %' : 'Sin recargo'}</div></div>` : ''}
             </div>
           </section>

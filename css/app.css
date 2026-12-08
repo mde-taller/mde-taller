@@ -512,3 +512,74 @@ tr.bien td { background: #F1F9F3; }
 /* Totales de la OT impresa (cuando se muestran precios) */
 .hoja table.ot-totales { width: 75mm; margin: 2mm 0 0 auto; }
 .hoja table.ot-totales td { text-align: right; white-space: nowrap; }
+
+/* ---------- Cuentas corrientes ---------- */
+.modal.modal-ancho { max-width: 640px; }
+.kpi.rojo .kpi-va { color: var(--rojo); }
+.kpi.verde .kpi-va { color: var(--verde); }
+.cc-filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 12px; }
+.cc-tabla td { vertical-align: top; }
+.cc-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cc-favor-txt { color: var(--verde); }
+/* Código de colores: verde saldado, amarillo pendiente o parcial, rojo vencido. */
+.cc-tabla tr.cc-verde td:first-child { box-shadow: inset 5px 0 0 var(--verde); }
+.cc-tabla tr.cc-amarillo td:first-child { box-shadow: inset 5px 0 0 #E0A852; }
+.cc-tabla tr.cc-amarillo td { background: #FFFBF3; }
+.cc-tabla tr.cc-rojo td:first-child { box-shadow: inset 5px 0 0 var(--rojo); }
+.cc-tabla tr.cc-rojo td { background: #FDF3F2; }
+.cc-tabla tr.cc-favor td:first-child { box-shadow: inset 5px 0 0 #93C5FD; }
+.cc-tabla tr.cc-anulado td { color: #8A867E; background: #F7F6F3; }
+.cc-tabla tr.cc-anulado .cc-tachar { text-decoration: line-through; }
+.cc-tabla tr.clic:hover td { background: #FAF8F4; }
+.cc-tabla tfoot td { border-top: 2px solid var(--linea); background: #FAF8F4; font-weight: 600; }
+.cc-dominios .chip { margin: 1px 4px 2px 0; }
+.cc-leyenda { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--gris); margin-top: 10px; }
+.cc-leyenda > span { display: inline-flex; align-items: center; gap: 6px; }
+.cc-k { display: inline-block; width: 14px; height: 14px; border-radius: 3px; }
+.cc-situacion { background: var(--blanco); border: 1px solid var(--linea); border-radius: 10px; padding: 10px 12px; }
+/* Imputación de pagos */
+.cc-imp-lista { border: 1px solid var(--linea); border-radius: 10px; background: var(--blanco); max-height: 280px; overflow: auto; margin-bottom: 8px; }
+.cc-imp-fila { display: grid; grid-template-columns: auto minmax(0, 1fr) 130px; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #EEEAE2; cursor: pointer; }
+.cc-imp-fila:last-child { border-bottom: 0; }
+.cc-imp-fila input[type=checkbox] { width: 20px; height: 20px; }
+.cc-imp-fila .cc-imp-monto { min-height: 38px; text-align: right; }
+.cc-imp-res { margin: 4px 0 6px; }
+@media (max-width: 520px) { .cc-imp-fila { grid-template-columns: auto minmax(0, 1fr); } .cc-imp-fila .cc-imp-monto { grid-column: 2; } }
+/* Resumen de cuenta para el cliente (PDF): A4, puede ocupar varias hojas. */
+.cc-hoja { background: #fff; color: #000; width: 210mm; min-height: 297mm; padding: 12mm 10mm; margin: 0 auto;
+  font: 10pt/1.35 var(--texto); box-shadow: 0 2px 12px rgba(0,0,0,.12); }
+.cc-hoja-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 6mm; border-bottom: 2px solid #000; padding-bottom: 3mm; margin-bottom: 3mm; }
+.cc-hoja-razon { font-family: var(--titulo); font-size: 15pt; font-weight: 700; }
+.cc-hoja-titulo { text-align: right; flex-shrink: 0; }
+.cc-hoja-titulo h1 { font-size: 16pt; margin: 0 0 1mm; }
+.cc-hoja table { font-size: 9pt; margin-bottom: 3mm; }
+.cc-hoja th, .cc-hoja td { padding: 1.3mm 2mm; color: #000; border: 1px solid #999; vertical-align: top; }
+.cc-hoja th { background: #EEE; white-space: normal; font-size: 8.5pt; }
+.cc-hoja .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cc-hoja-cliente th { width: 16%; }
+.cc-hoja-tabla thead { display: table-header-group; }
+.cc-hoja-tabla tr { break-inside: avoid; }
+.cc-hoja-tabla tr.cc-hoja-vencido td { background: #FBE9E7; }
+.cc-hoja-pie { display: flex; justify-content: space-between; align-items: flex-start; gap: 6mm; break-inside: avoid; }
+.cc-hoja-nota { font-size: 9pt; flex: 1; }
+.cc-hoja table.cc-hoja-tot { width: 75mm; flex: 0 0 auto; }
+.cc-hoja-tot td { text-align: right; white-space: nowrap; }
+.cc-hoja-tot tr.total th, .cc-hoja-tot tr.total td { font-size: 11pt; font-weight: 700; }
+@media print {
+  .cc-hoja { box-shadow: none; width: auto; min-height: 0; padding: 0; margin: 0; }
+  .cc-tabla tr td { background: none; }
+}
+.cc-mayor { font-size: 14px; }
+.cc-mayor th, .cc-mayor td { padding: 8px 7px; }
+.cc-mayor th { white-space: normal; }
+.cc-acc { display: flex; flex-direction: column; align-items: flex-start; margin-top: 4px; }
+.cc-acc .btn-texto { min-height: 30px; padding: 0; text-align: left; }
+.cc-hoja table.cc-hoja-tabla { table-layout: fixed; font-size: 8.5pt; }
+.cc-hoja-tabla td { overflow-wrap: break-word; }
+.cc-hoja-tabla th, .cc-hoja-tabla td { padding: 1.2mm 1.4mm; }
+.cc-hoja-tabla td:nth-child(-n+3) { white-space: nowrap; }
+.cc-hoja-tabla td.num { overflow-wrap: normal; }
+.cc-hoja tr:last-child td { border-bottom: 1px solid #999; }
+.cc-kpis { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.cc-kpis .kpi-va { overflow-wrap: anywhere; }
+@media (max-width: 600px) { .cc-kpis .kpi-va { font-size: 26px; } }
