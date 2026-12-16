@@ -28,6 +28,8 @@ window.App = (() => {
   const fechaHora = d => d ? new Date(d).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
   const hoyISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
   const horaActual = () => new Date().toTimeString().slice(0, 5);
+  // Campo de fecha: con un clic en cualquier parte se despliega el calendario (también se puede escribir la fecha).
+  const abrirCalendario = inp => inp.addEventListener('click', () => { try { inp.showPicker(); } catch (e) { /* navegador viejo: queda el ícono */ } });
   // Duración legible: "45 min", "2 h 10 min", "1 d 3 h".
   const duracionTexto = min => {
     min = Math.max(0, Math.round(Number(min) || 0));
@@ -70,6 +72,7 @@ window.App = (() => {
   function errMsg(e) {
     if (!e) return '';
     const m = e.message || String(e);
+    if (/Could not find the function.*p_(vencimiento|fecha_ingreso)/i.test(m)) return 'Falta correr en Supabase el paso 32 de la base de datos (32_vencimiento_y_fecha_ingreso.sql).';
     if (/row-level security|permission denied/i.test(m)) return 'No tenés permiso para hacer esto.';
     if (/oc_ot_segun_destino/i.test(m)) return 'La OT tiene órdenes de compra: anulalas antes de eliminar la OT.';
     if (/ordenes_compra_proveedor_id_fkey/i.test(m)) return 'El proveedor tiene órdenes de compra: desactivalo en lugar de eliminarlo.';
@@ -700,7 +703,7 @@ window.App = (() => {
   }
 
   return {
-    st, cfg, esc, num, parseNum, nroOT, conNumero, fecha, fechaHora, hoyISO, horaActual, duracion, duracionTexto, tiene, esAdmin, esOficina,
+    st, cfg, esc, num, parseNum, nroOT, conNumero, fecha, fechaHora, hoyISO, horaActual, abrirCalendario, duracion, duracionTexto, tiene, esAdmin, esOficina,
     veTodas, limpiarCodigo, chipEstadoOT, chipEstadoTarea, errMsg, toast, modal, confirmar, ICONOS, ESTADOS_OT,
     TIPOS, ROLES, MOTIVOS, textoMotivo, pausaAbierta, chipPausa, autocompletar, autocompletarRepuesto,
     autocompletarUnidad, unidadExacta, decidirFaltante, pedirADeposito, esFaltaDeStock,

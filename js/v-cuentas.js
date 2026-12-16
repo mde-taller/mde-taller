@@ -2,9 +2,9 @@
 //   #/cuentas                    listado de deudores con indicadores
 //   #/cuenta/:cliente            estado de cuenta (libro mayor), pagos, ajustes, imputaciones
 //   #/cuenta-resumen/:cliente    resumen para el cliente: PDF, Excel y WhatsApp
-// Se apoya en el paso 31 de la base (base-de-datos/31_cuentas_corrientes.sql).
+// Se apoya en los pasos 31 y 32 de la base (31_cuentas_corrientes.sql y 32_vencimiento_y_fecha_ingreso.sql).
 window.Cuentas = (() => {
-  const { esc, num, fecha, hoyISO, esAdmin, errMsg, toast, ruta, on, navegar, ir, nroOT, cfg, st, ICONOS } = App;
+  const { esc, num, fecha, hoyISO, esAdmin, errMsg, toast, ruta, on, navegar, ir, nroOT, cfg, st, ICONOS, abrirCalendario } = App;
 
   // ---------------- Utilidades ----------------
   const pesos = n => '$ ' + Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -115,6 +115,47 @@ window.Cuentas = (() => {
     });
   }
   const valor = (raiz, sel) => { const el = raiz.querySelector(sel); return el ? el.value : ''; };
+
+  // ---------------- Fecha de vencimiento elegida con calendario ----------------
+  // Arranca en fecha + plazo del cliente; si se cambia a mano, queda la fecha exacta que se eligió.
+  const htmlVencimiento = id => `<div class="campo"><label for="${id}" class="obligatorio">Fecha de vencimiento</label>
+      <input id="${id}" type="date">
+      <div class="nota" id="${id}-nota"></div>
+      <button type="button" class="btn-texto oculto" id="${id}-plazo" style="align-self:flex-start;text-align:left;padding:0"></button></div>`;
+  // desde(): fecha desde la que corre el plazo · plazo(): días del cliente · elegido: fecha ya elegida antes.
+  function activarVencimiento(raiz, id, { desde, plazo, hoy, elegido, alCambiar }) {
+    const inp = raiz.querySelector('#' + id), nota = raiz.querySelector('#' + id + '-nota'), btn = raiz.querySelector('#' + id + '-plazo');
+    let aMano = !!elegido;
+    const delPlazo = () => sumarDias(desde(), plazo());
+    const dias = n => n === 1 ? '1 día' : n + ' días';
+    const pintar = () => {
+      const v = inp.value, p = delPlazo();
+      nota.style.color = '';
+      if (!v) nota.textContent = 'Elegí la fecha en el calendario.';
+      else if (v < hoy) { nota.style.color = 'var(--rojo)'; nota.textContent = 'Esa fecha ya pasó: la deuda queda vencida desde que la cargás.'; }
+      else {
+        const n = diasEntre(desde(), v);
+        nota.textContent = v === p ? `Es el plazo del cliente: ${dias(plazo())}.` : n >= 0 ? `A ${dias(n)} de plazo.` : '';
+      }
+      btn.classList.toggle('oculto', v === p);
+      btn.textContent = `Usar el plazo del cliente: ${dias(plazo())} (${fecha(p)})`;
+    };
+    const poner = v => { inp.value = v; pintar(); if (alCambiar) alCambiar(); };
+    inp.addEventListener('input', () => { aMano = true; pintar(); if (alCambiar) alCambiar(); });
+    btn.addEventListener('click', () => { aMano = false; poner(delPlazo()); });
+    abrirCalendario(inp);
+    poner(elegido || delPlazo());
+    return {
+      valor: () => inp.value,
+      // Cambió la fecha de base: si no se eligió una a mano, se recalcula con el plazo.
+      recalcular: () => { if (aMano) pintar(); else poner(delPlazo()); },
+      reiniciar: v => { aMano = !!v; poner(v || delPlazo()); },
+      error: () => {
+        if (!inp.value) return 'Elegí la fecha de vencimiento.';
+        return Math.abs(diasEntre(hoy, inp.value)) > 1825 ? 'Revisá el año de la fecha de vencimiento.' : '';
+      }
+    };
+  }
 
   // ---------------- Imputación de un pago o crédito ----------------
   // cargos: [{id, etiqueta, pendiente, vencido}] en orden de antigüedad.
@@ -277,7 +318,7 @@ window.Cuentas = (() => {
   async function registrarAjuste(d) {
     const hoy = d.hoy;
     const cargos = cargosPendientes(d.movimientos, hoy);
-    let imp;
+    let imp, venc;
     const TIPOS_AJ = [['NC', 'Nota de crédito (baja la deuda)'], ['HABER', 'Ajuste a favor del cliente (baja la deuda)'],
                       ['DEBE', 'Ajuste a cargo del cliente (sube la deuda) · ej. saldo inicial']];
     const r = await dialogo({
@@ -294,18 +335,19 @@ window.Cuentas = (() => {
           <div class="campo"><label for="a-veh">Vehículo (opcional)</label>
             <select id="a-veh"><option value="">Sin vehículo</option>${d.unidades.map(u => `<option value="${u.id}">${esc(u.dominio)}</option>`).join('')}</select></div>
         </div>
-        <div class="nota" id="a-nota-debe" style="margin-bottom:10px"></div>
+        <div id="a-debe" class="oculto">${htmlVencimiento('a-venc')}
+          <div class="nota" style="margin-bottom:10px">Suma deuda. Si el cliente tiene saldo a favor, se usa para cubrirla.</div></div>
         <div id="a-imp">${htmlImputacion(cargos)}</div>`,
       alAbrir: raiz => {
         imp = activarImputacion(raiz, cargos, () => parseImporte(valor(raiz, '#a-monto')));
         const tipo = raiz.querySelector('#a-tipo');
+        venc = activarVencimiento(raiz, 'a-venc', { desde: () => valor(raiz, '#a-fecha') || hoy, plazo: () => d.cliente.dias_plazo_pago, hoy });
         const cambiar = () => {
           const debe = tipo.value === 'DEBE';
           raiz.querySelector('#a-imp').classList.toggle('oculto', debe);
           raiz.querySelector('#a-concepto').placeholder = debe ? 'Ej.: Saldo inicial al 30/11/2026' : tipo.value === 'NC' ? 'Ej.: NC por descuento en OT-001496' : 'Ej.: Redondeo';
-          const f = valor(raiz, '#a-fecha') || hoy;
-          raiz.querySelector('#a-nota-debe').textContent = debe
-            ? `Suma deuda y vence el ${fecha(sumarDias(f, d.cliente.dias_plazo_pago))} (${d.cliente.dias_plazo_pago} días de plazo). Si el cliente tiene saldo a favor, se usa para cubrirlo.` : '';
+          raiz.querySelector('#a-debe').classList.toggle('oculto', !debe);
+          venc.recalcular();
         };
         tipo.addEventListener('change', cambiar);
         raiz.querySelector('#a-fecha').addEventListener('change', cambiar);
@@ -320,11 +362,13 @@ window.Cuentas = (() => {
         if (!concepto) return mostrarError('Escribí el concepto del ajuste.'), false;
         const f = valor(raiz, '#a-fecha');
         if (!f || f > hoy) return mostrarError('Elegí una fecha que no sea posterior a hoy.'), false;
-        if (tipo !== 'DEBE') { const e = imp.validar(); if (e) return mostrarError(e), false; }
+        const e = tipo === 'DEBE' ? venc.error() : imp.validar();
+        if (e) return mostrarError(e), false;
         const args = { p_cliente_id: d.cliente.id, p_tipo: tipo === 'NC' ? 'NOTA_CREDITO' : 'AJUSTE', p_sentido: tipo === 'DEBE' ? 'DEBE' : 'HABER',
                        p_monto: r2(monto), p_concepto: concepto, p_fecha: f, p_referencia: valor(raiz, '#a-ref').trim() || null,
                        p_vehiculo_id: Number(valor(raiz, '#a-veh')) || null };
-        if (tipo !== 'DEBE') { const lista = imp.leer(); if (lista !== null) args.p_imputaciones = lista; }
+        if (tipo === 'DEBE') args.p_vencimiento = venc.valor();
+        else { const lista = imp.leer(); if (lista !== null) args.p_imputaciones = lista; }
         return await Api.rpc('cc_registrar_ajuste', args);
       }
     });
@@ -390,7 +434,7 @@ window.Cuentas = (() => {
         <div class="campo"><label for="c-lim">Límite de crédito (con IVA)</label><input id="c-lim" inputmode="decimal" autocomplete="off" value="${esc(importeTexto(c.limite_credito))}" placeholder="Sin límite">
           <div class="nota">Deuda máxima permitida. Vacío = sin límite. Si un cargo nuevo lo supera, lo tiene que autorizar el Administrador.</div></div>
         <div class="campo"><label for="c-dias" class="obligatorio">Días de plazo de pago</label><input id="c-dias" type="number" min="0" max="365" inputmode="numeric" value="${esc(c.dias_plazo_pago)}">
-          <div class="nota">Se usa para el vencimiento de los cargos nuevos. Los que ya están cargados mantienen su vencimiento.</div></div>
+          <div class="nota">Es el vencimiento que se propone en los cargos nuevos (se puede cambiar en cada factura). Los que ya están cargados mantienen el suyo.</div></div>
         <div class="campo"><label for="c-hab">Cuenta corriente</label>
           <select id="c-hab"><option value="SI" ${c.habilitada ? 'selected' : ''}>Habilitada: se le puede facturar a cuenta corriente</option>
             <option value="NO" ${c.habilitada ? '' : 'selected'}>Bloqueada: no admite cargos nuevos (solo contado)</option></select></div>`,
@@ -421,7 +465,7 @@ window.Cuentas = (() => {
       ${t.sin_valor_hora ? '<div class="aviso-box">Falta el valor hora de mano de obra: el total no incluye las tareas por hora.</div>' : ''}`;
   }
   // Situación de la cuenta del cliente frente a un cargo nuevo.
-  function htmlSituacion(cli, monto, hoy) {
+  function htmlSituacion(cli, monto, hoy, vence) {
     const saldo = Number(cli.saldo), lim = cli.limite_credito == null ? null : Number(cli.limite_credito);
     const despues = r2(saldo + (Number(monto) || 0));
     const excede = lim != null && despues > lim;
@@ -429,7 +473,7 @@ window.Cuentas = (() => {
         <div class="dato"><div class="et">Saldo actual</div><div class="va">${pesos(saldo)}</div></div>
         <div class="dato"><div class="et">Límite de crédito</div><div class="va">${lim == null ? 'Sin límite' : pesos(lim)}</div></div>
         <div class="dato"><div class="et">Saldo con este cargo</div><div class="va" ${excede ? 'style="color:var(--rojo)"' : ''}>${pesos(despues)}</div></div>
-        <div class="dato"><div class="et">Vence</div><div class="va">${fecha(sumarDias(hoy, cli.dias_plazo_pago))} <span class="nota">(${cli.dias_plazo_pago} días)</span></div></div>
+        <div class="dato"><div class="et">Vence</div><div class="va" ${vence && vence < hoy ? 'style="color:var(--rojo)"' : ''}>${vence ? fecha(vence) : '—'}</div></div>
       </div>
       ${Number(cli.vencido) > 0 ? `<div class="nota" style="color:var(--rojo);margin-top:6px">Tiene ${pesos(cli.vencido)} vencidos.</div>` : ''}
       ${excede ? `<div class="aviso-box" style="margin:10px 0 0">Supera el límite de crédito por <b>${pesos(despues - lim)}</b>.
@@ -444,7 +488,7 @@ window.Cuentas = (() => {
     try { t = await Api.rpc('cc_total_ot', { p_ot_id: Number(ot.id) }); }
     catch (e) { if (falta31(e)) return 'sin-paso31'; toast(errMsg(e), 'error'); return null; }
     const cli = t.cliente, hoy = hoyISO();
-    let forzarLimite = false;
+    let forzarLimite = false, venc;
     const r = await dialogo({
       titulo: 'Facturar ' + nroOT(ot.numero), textoOk: 'Facturar', ancho: true,
       cuerpo: `<p class="nota" style="margin-top:0">${esc(cli.nombre)}${ot.unidad ? ' · ' + esc(ot.unidad.dominio) : ''}. Al facturar se fijan los precios de la OT y ya no se pueden cambiar tareas ni repuestos.</p>
@@ -457,9 +501,10 @@ window.Cuentas = (() => {
           <div class="campo"><label for="f-fac">N° de factura</label><input id="f-fac" autocomplete="off" value="${esc(ot.nro_factura || '')}"></div>
         </div>
         <div id="f-cc">
-          <div class="campo"><label for="f-monto" class="obligatorio">Importe a cargar en la cuenta corriente</label>
+          <div class="fila-campos"><div class="campo"><label for="f-monto" class="obligatorio">Importe a cargar en la cuenta corriente</label>
             <input id="f-monto" inputmode="decimal" autocomplete="off" value="${esc(importeTexto(t.total))}">
             <div class="nota">Por defecto, el total de la OT con IVA. Cambialo si la factura salió por otro importe.</div></div>
+          ${htmlVencimiento('f-venc')}</div>
           <div id="f-sit"></div>
         </div>
         ${cli.habilitada ? '' : '<div class="aviso-box">La cuenta corriente de este cliente está bloqueada: solo se puede facturar de contado.</div>'}`,
@@ -469,13 +514,13 @@ window.Cuentas = (() => {
           const cc = cond.value === 'CUENTA CORRIENTE';
           raiz.querySelector('#f-cc').classList.toggle('oculto', !cc);
           const m = parseImporte(monto.value);
-          raiz.querySelector('#f-sit').innerHTML = htmlSituacion(cli, m, hoy);
+          raiz.querySelector('#f-sit').innerHTML = htmlSituacion(cli, m, hoy, valor(raiz, '#f-venc'));
           const excede = cc && (forzarLimite || excedeLimite(cli, m));
           api.btnSi.textContent = !cc ? 'Facturar de contado' : !excede ? 'Facturar y cargar' : esAdmin() ? 'Autorizar y facturar' : 'Facturar y pedir autorización';
         };
         cond.addEventListener('change', pintar);
         monto.addEventListener('input', pintar);
-        pintar();
+        venc = activarVencimiento(raiz, 'f-venc', { desde: () => hoy, plazo: () => cli.dias_plazo_pago, hoy, alCambiar: pintar });
       },
       alAceptar: async (raiz, mostrarError) => {
         const cond = valor(raiz, '#f-cond');
@@ -483,6 +528,9 @@ window.Cuentas = (() => {
         if (cond === 'CUENTA CORRIENTE') {
           const m = parseImporte(valor(raiz, '#f-monto'));
           if (!(m > 0)) return mostrarError('Escribí el importe a cargar.'), false;
+          const ev = venc.error();
+          if (ev) return mostrarError(ev), false;
+          args.p_vencimiento = venc.valor();
           // Si es el total calculado y no falta ningún precio, lo calcula la base; si no, va el importe escrito.
           if (cent(m) !== cent(t.total) || Number(t.sin_precio) || t.sin_valor_hora) args.p_monto = r2(m);
           if (forzarLimite || excedeLimite(cli, m)) {
@@ -513,7 +561,7 @@ window.Cuentas = (() => {
   async function cargarOT(d, otId) {
     const lista = d.ots_sin_cargar;
     if (!lista.length) { toast('No hay OT facturadas sin cargar', 'error'); return false; }
-    let t = null, autorizar = false;
+    let t = null, autorizar = false, venc = null;
     const r = await dialogo({
       titulo: 'Cargar OT en la cuenta corriente', textoOk: 'Cargar', ancho: true,
       cuerpo: `<div class="campo"><label for="co-ot" class="obligatorio">OT facturada</label>
@@ -523,13 +571,14 @@ window.Cuentas = (() => {
           <div class="campo"><label for="co-monto" class="obligatorio">Importe a cargar</label><input id="co-monto" inputmode="decimal" autocomplete="off"></div>
           <div class="campo"><label for="co-fac">N° de factura</label><input id="co-fac" autocomplete="off"></div>
         </div>
+        ${htmlVencimiento('co-venc')}
         <div id="co-sit"></div>`,
       alAbrir: (raiz, api) => {
         const sel = raiz.querySelector('#co-ot'), monto = raiz.querySelector('#co-monto');
         const situacion = () => {
           if (!t) return;
           const m = parseImporte(monto.value);
-          raiz.querySelector('#co-sit').innerHTML = htmlSituacion(t.cliente, m, d.hoy);
+          raiz.querySelector('#co-sit').innerHTML = htmlSituacion(t.cliente, m, d.hoy, valor(raiz, '#co-venc'));
           const excede = autorizar || excedeLimite(t.cliente, m);
           api.btnSi.textContent = excede && esAdmin() ? 'Autorizar y cargar' : 'Cargar';
         };
@@ -542,9 +591,11 @@ window.Cuentas = (() => {
             t = await Api.rpc('cc_total_ot', { p_ot_id: Number(sel.value) });
             raiz.querySelector('#co-det').innerHTML = htmlTotales(t);
             monto.value = importeTexto(t.total);
-            situacion();
+            // Si al facturarla se eligió un vencimiento y quedó esperando autorización, se propone ese.
+            venc.reiniciar(t.vencimiento_pedido);
           } catch (e) { raiz.querySelector('#co-det').innerHTML = `<div class="error-box">${esc(errMsg(e))}</div>`; }
         };
+        venc = activarVencimiento(raiz, 'co-venc', { desde: () => d.hoy, plazo: () => d.cliente.dias_plazo_pago, hoy: d.hoy, alCambiar: situacion });
         sel.addEventListener('change', cargar);
         monto.addEventListener('input', situacion);
         cargar();
@@ -553,7 +604,9 @@ window.Cuentas = (() => {
         if (!t) return mostrarError('Esperá a que se calcule el total de la OT.'), false;
         const m = parseImporte(valor(raiz, '#co-monto'));
         if (!(m > 0)) return mostrarError('Escribí el importe a cargar.'), false;
-        const args = { p_ot_id: Number(valor(raiz, '#co-ot')), p_factura: valor(raiz, '#co-fac').trim() || null };
+        const ev = venc.error();
+        if (ev) return mostrarError(ev), false;
+        const args = { p_ot_id: Number(valor(raiz, '#co-ot')), p_factura: valor(raiz, '#co-fac').trim() || null, p_vencimiento: venc.valor() };
         if (cent(m) !== cent(t.total) || Number(t.sin_precio) || t.sin_valor_hora) args.p_monto = r2(m);
         if (esAdmin() && (autorizar || excedeLimite(t.cliente, m))) args.p_autorizar = true;
         try { return await Api.rpc('cc_cargar_ot', args); }

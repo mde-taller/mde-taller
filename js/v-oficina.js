@@ -1,6 +1,6 @@
 // MDE · Taller — pantallas de oficina: órdenes de trabajo, solicitudes e impresión.
 (() => {
-  const { st, cfg, esc, num, parseNum, nroOT, conNumero, fecha, fechaHora, hoyISO, horaActual, esAdmin, esOficina,
+  const { st, cfg, esc, num, parseNum, nroOT, conNumero, fecha, fechaHora, hoyISO, horaActual, abrirCalendario, esAdmin, esOficina,
           chipEstadoOT, chipEstadoTarea, errMsg, toast, modal, confirmar, ICONOS, ESTADOS_OT, TIPOS,
           textoMotivo, pausaAbierta, chipPausa, autocompletarRepuesto, autocompletarUnidad, unidadExacta,
           decidirFaltante, pedirADeposito, esFaltaDeStock, esTareaButaca, resumenButacas, duracionTexto, ruta, ir, on, navegar } = App;
@@ -94,13 +94,18 @@
     on(main, 'click', 'tr[data-ot]', (ev, tr) => ir('#/ot/' + tr.dataset.ot));
   }, ['OFICINA', 'ADMINISTRADOR', 'DEPOSITO']);
 
+  // Texto del error, o '' si la fecha de ingreso sirve.
+  const errorFechaIngreso = f => !f ? 'La fecha de ingreso no puede quedar vacía'
+    : f > hoyISO() ? 'La fecha de ingreso no puede ser posterior a hoy'
+    : f < '2000-01-01' ? 'Revisá el año de la fecha de ingreso' : '';
+
   // ---------------- Nueva OT ----------------
   ruta(/^#\/ot-nueva$/, async main => {
     const clientes = await Api.select('clientes', { select: 'id,nombre', order: 'nombre' });
     const s = { unidad: null, tipo: '', tareas: [], repuestos: [], pedidos: [] };
 
     main.innerHTML = `
-      <div class="encabezado"><div><h1>Nueva orden de trabajo</h1><div class="sub">Fecha de ingreso: hoy (${fecha(hoyISO())}). El número se asigna solo al guardar.</div></div></div>
+      <div class="encabezado"><div><h1>Nueva orden de trabajo</h1><div class="sub">El número se asigna solo al guardar.</div></div></div>
       <div class="dos-col">
         <div class="principal">
           <section class="tarjeta"><h2>Vehículo</h2>
@@ -115,6 +120,10 @@
               <div class="campo"><label for="n-tipo" class="obligatorio">Tipo de unidad</label><select id="n-tipo">
                 <option value="">Elegí…</option>${TIPOS.map(t => `<option>${t}</option>`).join('')}</select></div>
               <div class="campo"><label for="n-km" class="obligatorio">KM</label><input id="n-km" inputmode="numeric" autocomplete="off"></div>
+            </div>
+            <div class="fila-campos">
+              <div class="campo"><label for="n-fecha" class="obligatorio">Fecha de ingreso</label><input id="n-fecha" type="date" value="${hoyISO()}" max="${hoyISO()}">
+                <div class="nota">Viene con la fecha de hoy. Si el vehículo entró antes, elegí ese día.</div></div>
               <div class="campo"><label for="n-hora">Hora de ingreso</label><input id="n-hora" type="time" value="${horaActual()}"></div>
             </div>
             <div class="fila-campos">
@@ -146,12 +155,17 @@
             <div class="datos" id="n-resumen"></div>
             <div class="error-box oculto" id="n-error"></div>
             <button class="btn btn-primario btn-grande" id="n-guardar" style="margin-top:12px">Guardar OT</button>
-            <div class="nota" style="margin-top:8px">Obligatorio: dominio, tipo, KM y al menos un trabajo o repuesto.</div>
+            <div class="nota" style="margin-top:8px">Obligatorio: dominio, tipo, KM, fecha de ingreso y al menos un trabajo o repuesto.</div>
           </section>
         </div>
       </div>`;
 
     const $ = id => document.getElementById(id);
+    // Si se elige otro día, la hora de ahora no sirve: queda vacía para escribir la real (es opcional).
+    let horaAMano = false;
+    abrirCalendario($('n-fecha'));
+    $('n-hora').addEventListener('input', () => { horaAMano = true; });
+    $('n-fecha').addEventListener('change', () => { if (!horaAMano) $('n-hora').value = $('n-fecha').value === hoyISO() ? horaActual() : ''; });
     const pintarResumen = () => {
       const horas = s.tareas.reduce((a, t) => a + Number(t.horas || 0) * Number(t.cantidad || 1), 0);
       $('n-resumen').innerHTML = `
@@ -268,8 +282,12 @@
       if (!$('n-tipo').value) falta.push('tipo de unidad');
       const km = parseInt(String($('n-km').value).replace(/\D/g, ''), 10);
       if (isNaN(km)) falta.push('KM');
+      const fIngreso = $('n-fecha').value;
+      if (!fIngreso) falta.push('fecha de ingreso');
       if (!s.tareas.length && !s.repuestos.length) falta.push('al menos un trabajo o repuesto cargado');
       if (falta.length) { err.textContent = 'Falta: ' + falta.join(', ') + '.'; err.classList.remove('oculto'); return; }
+      const errFecha = errorFechaIngreso(fIngreso);
+      if (errFecha) { err.textContent = errFecha + '.'; err.classList.remove('oculto'); return; }
       err.classList.add('oculto');
       ev.target.disabled = true; ev.target.textContent = 'Guardando…';
       try {
@@ -279,7 +297,8 @@
                                                     : { descripcion: t.descripcion, horas: t.horas, cantidad: t.cantidad }),
           p_repuestos: s.repuestos.map(r => ({ codigo: r.codigo, cantidad: r.cantidad })),
           p_observaciones: $('n-obs').value.trim() || null, p_presupuesto: $('n-presupuesto').value.trim() || null,
-          p_ot_cliente: $('n-otcliente').value.trim() || null, p_hora_ingreso: $('n-hora').value || null
+          p_ot_cliente: $('n-otcliente').value.trim() || null, p_hora_ingreso: $('n-hora').value || null,
+          p_fecha_ingreso: fIngreso
         });
         let fallos = 0;
         for (const p of s.pedidos) {
@@ -901,13 +920,13 @@
               <div class="dato"><div class="et">INT</div><div class="va">${esc(u.interno || '—')}</div></div>
               <div class="dato"><div class="et">Chasis</div><div class="va">${esc(u.chasis || '—')}</div></div>
               <div class="dato"><div class="et">Marca y modelo</div><div class="va">${esc([u.marca && u.marca.nombre, u.modelo && u.modelo.nombre].filter(Boolean).join(' ') || '—')}</div></div>
-              ${puede && esAdmin() ? '' : `<div class="dato"><div class="et">Ingreso</div><div class="va">${fecha(ot.fecha_ingreso)}${ot.hora_ingreso ? ' ' + esc(ot.hora_ingreso.slice(0, 5)) : ''}</div></div>`}
+              ${puede ? '' : `<div class="dato"><div class="et">Ingreso</div><div class="va">${fecha(ot.fecha_ingreso)}${ot.hora_ingreso ? ' ' + esc(ot.hora_ingreso.slice(0, 5)) : ''}</div></div>`}
               <div class="dato"><div class="et">Iniciación</div><div class="va">${ot.fecha_inicio ? fecha(ot.fecha_inicio) + (ot.hora_inicio ? ' ' + esc(ot.hora_inicio.slice(0, 5)) : '') : '<span class="nota">Todavía no arrancó</span>'}</div></div>
               ${ot.solicitante ? `<div class="dato"><div class="et">Pedida por</div><div class="va">${esc(ot.solicitante.nombre)}</div></div>` : ''}
               ${puede && window.Cuentas ? Cuentas.datoPagoOT(ot, cargoCC) : ''}
             </div>
             <form id="f-datos">
-              ${puede && esAdmin() ? `<div class="fila-campos">
+              ${puede ? `<div class="fila-campos">
                 <div class="campo"><label for="o-fing" class="obligatorio">Fecha de ingreso</label><input id="o-fing" type="date" value="${esc(ot.fecha_ingreso || '')}" max="${hoyISO()}"></div>
                 <div class="campo"><label for="o-hing">Hora de ingreso</label><input id="o-hing" type="time" value="${esc((ot.hora_ingreso || '').slice(0, 5))}"></div>
               </div>` : ''}
@@ -1013,6 +1032,7 @@
       try { await Api.rpc('reanudar_ot', { p_ot_id: Number(id) }); toast('OT reanudada'); recargar(); }
       catch (e) { toast(errMsg(e), 'error'); }
     });
+    if (document.getElementById('o-fing')) abrirCalendario(document.getElementById('o-fing'));
     document.getElementById('f-datos').addEventListener('submit', async ev => {
       ev.preventDefault();
       const km = parseInt(String(document.getElementById('o-km').value).replace(/\D/g, ''), 10);
@@ -1022,8 +1042,8 @@
                         presupuesto: v('o-pres'), ot_cliente: v('o-otc'), observaciones: v('o-obs') };
       if (document.getElementById('o-fing')) {
         const fi = v('o-fing');
-        if (!fi) return toast('La fecha de ingreso no puede quedar vacía', 'error');
-        if (fi > hoyISO()) return toast('La fecha de ingreso no puede ser posterior a hoy', 'error');
+        const errFecha = errorFechaIngreso(fi);
+        if (errFecha) return toast(errFecha, 'error');
         if (cambios.fecha_salida && cambios.fecha_salida < fi) return toast('La fecha de finalización no puede ser anterior a la de ingreso', 'error');
         cambios.fecha_ingreso = fi; cambios.hora_ingreso = v('o-hing');
       }
