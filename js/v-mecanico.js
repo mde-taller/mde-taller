@@ -61,7 +61,7 @@
   // ---------------- OT del taller: todas las OT por estado (solo consulta) ----------------
   let estadoTaller = 'ABIERTA', buscarTaller = '';
   const ESTADOS_TALLER = [['ABIERTA', 'Abiertas'], ['EN DIAGNÓSTICO', 'En diagnóstico'], ['EN REPARACIÓN', 'En reparación'],
-                          ['ESPERANDO REPUESTOS', 'Esperando repuestos'], ['FINALIZADA', 'Finalizadas'], ['FACTURADA', 'Facturadas'], ['CERRADA', 'Cerradas'], ['PRUEBA', 'Prueba']];
+                          ['ESPERANDO REPUESTOS', 'Esperando repuestos'], ['FINALIZADA', 'Finalizadas'], ['PRESUPUESTADA', 'Presupuestadas'], ['FACTURADA', 'Facturadas'], ['CERRADA', 'Cerradas'], ['PRUEBA', 'Prueba']];
   ruta(/^#\/taller$/, async main => {
     const r = await Api.rpc('ots_taller', { p_estado: estadoTaller });
     const conteos = (r && r.conteos) || {};
@@ -96,7 +96,7 @@
   ruta(/^#\/taller\/(\d+)$/, async (main, id) => {
     const o = await Api.rpc('ot_taller', { p_ot_id: Number(id) });
     if (!o) { main.innerHTML = '<div class="tarjeta">No se encontró la OT.</div>'; return; }
-    const activa = !['FINALIZADA', 'FACTURADA', 'CERRADA', 'PRUEBA'].includes(o.estado);
+    const activa = !['FINALIZADA', 'PRESUPUESTADA', 'FACTURADA', 'CERRADA', 'PRUEBA'].includes(o.estado);
     main.innerHTML = `
       <a class="volver" href="#/taller">${ICONOS.atras} OT del taller</a>
       <div class="encabezado"><div><h1>${esc(nroOT(o.numero))}</h1>
@@ -118,7 +118,7 @@
           : activa && !t.asignados.length && t.estado !== 'HECHA'
             ? `<div class="acciones"><button class="btn btn-primario" data-pedir="${t.id}" data-desc="${esc(t.descripcion)}">Pedir esta tarea</button></div>` : ''}
       </div>`).join('') || '<div class="tarjeta vacio">La OT no tiene tareas.</div>'}
-      ${activa ? '' : '<div class="nota">La OT está finalizada o cerrada: no se pueden pedir tareas.</div>'}`;
+      ${activa ? '' : '<div class="nota">La OT está finalizada, presupuestada o cerrada: no se pueden pedir tareas.</div>'}`;
     on(main, 'click', '[data-pedir]', async (ev, b) => {
       const ok = await confirmar(`¿Pedís hacer "${b.dataset.desc}"? Le llega a Oficina y Administración; cuando lo aprueben, queda asignada a vos.`,
         { titulo: 'Pedir tarea', textoOk: 'Pedir' });

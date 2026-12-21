@@ -48,7 +48,7 @@ window.App = (() => {
   const veTodas = () => esOficina() || tiene('DEPOSITO');
   const limpiarCodigo = c => String(c || '').replace(/\s+/g, '').toUpperCase();
 
-  const ESTADOS_OT = ['ABIERTA', 'EN DIAGNÓSTICO', 'EN REPARACIÓN', 'ESPERANDO REPUESTOS', 'FINALIZADA', 'FACTURADA', 'CERRADA', 'PRUEBA'];
+  const ESTADOS_OT = ['ABIERTA', 'EN DIAGNÓSTICO', 'EN REPARACIÓN', 'ESPERANDO REPUESTOS', 'FINALIZADA', 'PRESUPUESTADA', 'FACTURADA', 'CERRADA', 'PRUEBA'];
   const TIPOS = ['LIVIANA', 'PESADA', 'MINIBÚS'];
   const ROLES = [['ADMINISTRADOR', 'Administrador'], ['OFICINA', 'Oficina'], ['DEPOSITO', 'Depósito'], ['MECANICO', 'Mecánico']];
   const MOTIVOS = [['FALTA DE REPUESTO', 'Falta de repuesto'], ['ESPERA DEL CLIENTE', 'Espera del cliente'],
@@ -60,7 +60,7 @@ window.App = (() => {
 
   function chipEstadoOT(e) {
     const c = { 'ABIERTA': '', 'EN DIAGNÓSTICO': 'ambar', 'EN REPARACIÓN': 'azul', 'ESPERANDO REPUESTOS': 'ambar',
-                'FINALIZADA': 'verde', 'FACTURADA': 'facturada', 'CERRADA': 'oscuro', 'PRUEBA': '' }[e] || '';
+                'FINALIZADA': 'verde', 'PRESUPUESTADA': 'presupuestada', 'FACTURADA': 'facturada', 'CERRADA': 'oscuro', 'PRUEBA': '' }[e] || '';
     return `<span class="chip ${c}">${esc(e)}</span>`;
   }
   function chipEstadoTarea(e) {
@@ -73,6 +73,7 @@ window.App = (() => {
     if (!e) return '';
     const m = e.message || String(e);
     if (/Could not find the function.*p_(vencimiento|fecha_ingreso)/i.test(m)) return 'Falta correr en Supabase el paso 32 de la base de datos (32_vencimiento_y_fecha_ingreso.sql).';
+    if (/invalid input value for enum .*PRESUPUESTADA/i.test(m)) return 'Falta correr en Supabase el paso 33 de la base de datos (33_estado_presupuestada.sql).';
     if (/row-level security|permission denied/i.test(m)) return 'No tenés permiso para hacer esto.';
     if (/oc_ot_segun_destino/i.test(m)) return 'La OT tiene órdenes de compra: anulalas antes de eliminar la OT.';
     if (/ordenes_compra_proveedor_id_fkey/i.test(m)) return 'El proveedor tiene órdenes de compra: desactivalo en lugar de eliminarlo.';
